@@ -1,7 +1,6 @@
 'use strict';
 /* Başarı Modu: ON
- * Tek sayfalık uygulama. Veriler yalnızca cihazdaki tarayıcıda (localStorage) saklanır.
- * Öğrenci -> öğretmen veri aktarımı: öğrenci bir "paylaşım kodu" üretir, öğretmen panele yapıştırır.
+ * Tek sayfalık uygulama. Veriler cihazda tutulur ve cloud.js ile Firebase'e eşitlenir.
  */
 
 /* ---------- Yardımcılar ---------- */
@@ -79,6 +78,10 @@ function load() {
   return defaultState();
 }
 function save() {
+  if (typeof changed === 'function') changed();
+  persist();
+}
+function persist() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { toast('Kaydedilemedi: tarayıcı depolaması dolu olabilir.'); }
 }
@@ -168,52 +171,6 @@ function badges(data) {
   ];
 }
 
-/* ---------- Paylaşım kodu ---------- */
-const b64u = (bytes) => { let s = ''; bytes.forEach((b) => { s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
-const unb64u = (t) => { t = t.replace(/-/g, '+').replace(/_/g, '/'); while (t.length % 4) t += '='; const s = atob(t); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
-async function pipe(bytes, stream) {
-  const out = new Blob([bytes]).stream().pipeThrough(stream);
-  return new Uint8Array(await new Response(out).arrayBuffer());
-}
-async function encodeShare(obj) {
-  const raw = new TextEncoder().encode(JSON.stringify(obj));
-  if (typeof CompressionStream === 'function') {
-    try { return 'BM1.' + b64u(await pipe(raw, new CompressionStream('deflate-raw'))); } catch (e) { /* sıkıştırmasız dene */ }
-  }
-  return 'BM0.' + b64u(raw);
-}
-async function decodeShare(code) {
-  code = String(code).trim().replace(/\s+/g, '');
-  if (code.length > 400000) throw new Error('large');
-  const m = code.match(/^(BM[01])\.([A-Za-z0-9_-]+)$/);
-  if (!m) throw new Error('format');
-  let bytes = unb64u(m[2]);
-  if (m[1] === 'BM1') {
-    if (typeof DecompressionStream !== 'function') throw new Error('nodecomp');
-    bytes = await pipe(bytes, new DecompressionStream('deflate-raw'));
-  }
-  if (bytes.length > 3e6) throw new Error('large');
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-async function importCode(code) {
-  let p;
-  try { p = await decodeShare(code); }
-  catch (e) { toast(e.message === 'nodecomp' ? 'Bu tarayıcı kodu açamıyor. Güncel bir Chrome ya da Safari kullan.' : 'Kod okunamadı. Kodun tamamını yapıştırdığından emin ol.'); return false; }
-  if (!p || p.k !== 'bm1' || !/^[\w-]{4,40}$/.test(String(p.id || ''))) { toast('Bu bir Başarı Modu öğrenci kodu değil.'); return false; }
-  const data = cleanData(p.data);
-  const name = str(p.name, 40).trim() || 'İsimsiz öğrenci';
-  const updated = num(p.t, 0, 4e12, Date.now());
-  const i = S.students.findIndex((s) => s.id === p.id);
-  if (i >= 0) {
-    Object.assign(S.students[i], { name, updated, data });
-  } else {
-    if (S.students.length >= 200) { toast('En fazla 200 öğrenci eklenebilir.'); return false; }
-    S.students.push({ id: p.id, name, updated, data, note: '', addedAt: Date.now() });
-  }
-  save();
-  toast(i >= 0 ? `${name} güncellendi` : `${name} eklendi`);
-  return true;
-}
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; }
   catch (e) {
@@ -235,6 +192,7 @@ const PATHS = {
   exam: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2zM4 19V5"/>',
   gear: '<path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="17" cy="18" r="2.2"/>'
 };
 const ic = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[n]}</svg>`;
@@ -320,23 +278,35 @@ const subjectList = `<datalist id="subjects">${SUBJECTS.map((s) => `<option valu
 
 /* ---------- Görünümler: karşılama ve ortak ---------- */
 function vWelcome() {
-  return `<div class="welcome-box">
-    <div class="logo">${LOGO}</div>
-    <h1>Başarı Modu: ON</h1>
-    <p class="muted">Hedeflerini takip et, günlük planını yap, deneme netlerini grafiklerle izle.</p>
-    <label class="f" style="text-align:left">Adın<input type="text" id="wname" maxlength="40" placeholder="Adını yaz" autocomplete="given-name" value="${esc(S.profile.name)}"></label>
+  const box = (inner) => `<div class="welcome-box"><div class="logo">${LOGO}</div><h1>Başarı Modu: ON</h1>${inner}</div>`;
+  if (C.phase === 'loading') return box('<p class="muted">Yükleniyor…</p>');
+  if (C.phase === 'error') return box('<p class="muted">Bağlanılamadı. İnternetini kontrol et.</p><button class="btn primary block" data-act="reload">Tekrar dene</button>');
+  if (C.phase === 'role') return box(`<label class="f" style="text-align:left">Adın soyadın<input type="text" id="wname" maxlength="40" value="${esc(str(C.user.displayName, 40))}"></label>
     <button class="btn primary block" data-act="pick-role" data-role="student">🎒 Öğrenciyim</button>
     <button class="btn block" data-act="pick-role" data-role="teacher">🎓 Öğretmenim</button>
-    <p class="small muted" style="margin-top:20px">Verilerin yalnızca bu cihazda saklanır. Hesap açmana gerek yok.</p>
-  </div>`;
-}
-function vEkle() {
-  return `<div class="card center" style="margin-top:30px"><h1>📥 Öğrenci kodu geldi</h1>
-    <p class="muted">Bu bağlantı, bir öğrencinin ilerlemesini öğretmen paneline eklemek içindir.</p>
-    <button class="btn primary block" data-act="ekle-go">Öğretmen paneline ekle</button>
-    <p class="small muted" style="margin-top:12px">Zaten öğrenci olarak kullanıyorsan verilerin silinmez; istediğin zaman Ayarlar'dan rolünü değiştirebilirsin.</p></div>`;
+    <p class="small muted">Rol sonradan değiştirilemez.</p><button class="btn sm" data-act="sign-out">Farklı hesapla gir</button>`);
+  return box(`<p class="muted">Hedeflerini takip et, günlük planını yap, deneme netlerini grafiklerle izle.</p>
+    <button class="btn primary block" data-act="sign-in">Google ile giriş yap</button>
+    <p class="small muted" style="margin-top:20px">Giriş yaparak adının ve çalışma verilerinin Google Firebase'de saklanmasını, davet kodunu girdiğin öğretmenle paylaşılmasını kabul edersin. 18 yaşından küçüksen önce velinden onay al.</p>`);
 }
 function vNotFound(href) { return `<div class="card center">${emptyBox('🤔', 'Burada bir şey bulamadım.')}<a class="btn primary" href="${href}">Geri dön</a></div>`; }
+function hwCard(h, teacher) {
+  const left = h.due ? daysBetween(today(), h.due) : null;
+  const due = !isDate(h.due) ? '' : h.done ? `<span class="chip ok">${shortDate(h.due)}</span>` : left < 0 ? '<span class="chip bad">Süresi geçti</span>' : `<span class="chip${left <= 1 ? ' warn' : ''}">Son: ${shortDate(h.due)}</span>`;
+  const body = `<div class="grow"><div class="t"><b>${esc(h.title)}</b></div><div class="small muted">${h.subject ? esc(h.subject) + ' ' : ''}${due}</div>${h.note ? `<div class="small">${esc(h.note)}</div>` : ''}</div>`;
+  if (teacher) return `<div class="card task${h.done ? ' done' : ''}"><span style="font-size:20px">${h.done ? '✅' : '⬜'}</span>${body}<button class="btn danger sm" data-act="hw-del" data-id="${esc(h.id)}" data-sid="${esc(teacher)}">Sil</button></div>`;
+  return `<div class="card task${h.done ? ' done' : ''}"><label class="chk"><input type="checkbox" data-chg="hw-toggle" data-id="${esc(h.id)}" ${h.done ? 'checked' : ''} aria-label="Ödev tamamlandı"><span></span></label>${body}</div>`;
+}
+const hwSorted = (list) => list.slice().sort((a, b) => (!!a.done - !!b.done) || ((a.due || '9999') < (b.due || '9999') ? -1 : (a.due || '9999') > (b.due || '9999') ? 1 : b.createdAt - a.createdAt));
+function vHomework() {
+  const open = C.homework.filter((h) => !h.done).length;
+  return `<h1>Ödevlerim 📚</h1>${C.homework.length ? `<p class="muted">${open} ödev bekliyor.</p>${hwSorted(C.homework).map((h) => hwCard(h)).join('')}` : emptyBox('📚', 'Henüz ödev yok.')}`;
+}
+function vTeacherLink() {
+  const me = C.me;
+  if (me && me.teacherId) return `<h1>Öğretmenim 🎓</h1><div class="card"><p style="margin-top:0"><b>${esc(me.teacherName || 'Öğretmenin')}</b> planını, hedeflerini ve deneme sonuçlarını görebiliyor ve sana ödev verebiliyor.</p><button class="btn danger sm" data-act="leave">Bağlantıyı kaldır</button></div>`;
+  return `<h1>Öğretmenim 🎓</h1><div class="card"><label class="f" style="margin-top:0">Öğretmeninin davet kodu<input type="text" id="icode" maxlength="12" autocapitalize="characters" autocomplete="off" placeholder="8 karakter"></label><button class="btn primary block" data-act="join">Bağlan</button></div>`;
+}
 
 /* ---------- Öğrenci görünümleri ---------- */
 function greeting() { const h = new Date().getHours(); return h < 12 ? 'Günaydın' : h < 18 ? 'İyi günler' : 'İyi akşamlar'; }
@@ -362,12 +332,13 @@ function vHome() {
     net = `<div class="row between"><div><div class="muted small">${esc(last.name || last.type)} · ${shortDate(last.date)}</div><b style="font-size:26px">${fmtNum(n)}</b> <span class="muted">net</span></div>${diff == null ? '' : `<span class="chip ${diff >= 0 ? 'ok' : 'bad'}">${diff >= 0 ? '▲' : '▼'} ${fmtNum(Math.abs(diff))}</span>`}</div>${S.targetNet != null ? `<div class="small muted" style="margin-top:6px">Hedef net: ${fmtNum(S.targetNet)}</div>${bar((n / (S.targetNet || 1)) * 100)}` : ''}`;
   }
   return `<div class="hero"><h1>${greeting()}, ${esc(S.profile.name || 'şampiyon')}! 👋</h1><p>${esc(quoteOfDay())}</p>${sk ? `<p style="margin-top:10px"><span class="chip">🔥 ${sk} günlük seri</span></p>` : ''}</div>
+  <a class="card link" href="#/odev"><div class="row between"><h3>📚 Ödevlerim</h3><span class="chip${C.homework.some((h) => !h.done) ? ' warn' : ' ok'}">${C.homework.filter((h) => !h.done).length} bekliyor</span></div></a>
   <a class="card link" href="#/plan"><div class="row between"><h3>Bugünün planı</h3><span class="chip">${st.done}/${st.total} görev</span></div>
     ${st.total ? `${bar(st.pct)}<div class="small muted" style="margin-top:6px">${st.doneMins} / ${st.mins} dk tamamlandı</div>` : '<p class="muted" style="margin:8px 0 0">Bugün için görev yok. Plan eklemek için dokun.</p>'}</a>
   <div class="card"><div class="row between"><h3>Son deneme</h3><a href="#/deneme" class="small">Tümü</a></div><div style="margin-top:8px">${net}</div></div>
   <div class="card"><div class="row between"><h3>Hedeflerim</h3><a href="#/hedef" class="small">Tümü</a></div>
     ${goals.length ? goals.map((g) => `<div style="margin-top:10px"><div class="row between"><span class="grow"><b>${esc(g.title)}</b></span>${deadlineInfo(g)}</div>${bar(g.progress)}</div>`).join('') : '<p class="muted" style="margin:8px 0 0">Henüz hedef eklemedin.</p>'}</div>
-  <a class="card link" href="#/paylas"><div class="row"><span style="font-size:28px">📤</span><div class="grow"><b>Öğretmenine gönder</b><div class="small muted">İlerlemeni öğretmeninle paylaş</div></div></div></a>`;
+  <a class="card link" href="#/ogretmen"><div class="row"><span style="font-size:28px">🎓</span><div class="grow"><b>Öğretmenim</b><div class="small muted">${C.me && C.me.teacherId ? esc(C.me.teacherName) + ' ile bağlısın' : 'Davet koduyla bağlan'}</div></div></div></a>`;
 }
 
 function vPlan() {
@@ -423,14 +394,6 @@ function vProgress() {
   <h2>Rozetler</h2><div class="badges">${badges(S).map((b) => `<div class="badge${b.on ? '' : ' off'}"><i>${b.ic}</i>${esc(b.t)}</div>`).join('')}</div>`;
 }
 
-function vShare() {
-  return `<h1>Öğretmenine gönder 📤</h1>
-  <div class="card"><p style="margin-top:0">Öğretmenin seni takip edebilsin diye ilerleme bilgini bir <b>kod</b> olarak paylaşabilirsin. Kodu mesajla gönder; öğretmenin kendi telefonundaki panele yapıştırır.</p>
-  <p class="small muted">Kod; adını, son 30 günün görevlerini, hedeflerini ve deneme sonuçlarını içerir. Hiçbir sunucuya yüklenmez, sadece sen gönderirsen paylaşılır. İlerledikçe yeni kod oluşturup tekrar gönderebilirsin.</p>
-  <button class="btn primary block" data-act="share-make">Kodu oluştur</button></div>`;
-}
-
-/* ---------- Öğretmen görünümleri ---------- */
 function studentSummary(s) {
   const d = s.data, t = today();
   const ex = sortedExams(d.exams);
@@ -439,32 +402,33 @@ function studentSummary(s) {
 const staleChip = (age) => age >= 7 ? `<span class="chip warn">${age} gündür güncellenmedi</span>` : age >= 1 ? `<span class="chip">${age} gün önce</span>` : '<span class="chip ok">Bugün güncellendi</span>';
 
 function vStudents() {
-  const list = S.students.slice().sort((a, b) => a.name.localeCompare(b.name, 'tr'));
-  return `<div class="row between"><h1>Öğrencilerim 🎓</h1><button class="btn sm primary" data-act="student-add">+ Ekle</button></div>
+  const list = C.students.slice().sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  return `<h1>Öğrencilerim 🎓</h1>
+  <div class="card center"><div class="small muted">Davet kodun</div><b style="font-size:28px;letter-spacing:3px">${esc(C.invite || '…')}</b><div><button class="btn sm" data-act="copy-invite">Kopyala</button></div></div>
   ${list.length ? list.map((s) => {
-    const m = studentSummary(s);
+    const m = studentSummary(s), hw = C.hw[s.id] || [];
     return `<a class="card link" href="#/ogrenci/${encodeURIComponent(s.id)}"><div class="row between"><b style="font-size:17px">${esc(s.name)}</b>${staleChip(m.age)}</div>
-      <div class="kv"><span>Bugün <b>${m.st.total ? m.st.done + '/' + m.st.total : '–'}</b></span><span>Son net <b>${m.last == null ? '–' : fmtNum(m.last)}</b></span><span>Hedef <b>${m.ga == null ? '–' : '%' + m.ga}</b></span><span>Seri <b>${m.sk ? '🔥' + m.sk : '–'}</b></span></div></a>`;
-  }).join('') : `<div class="card">${emptyBox('🎓', 'Henüz öğrenci eklemedin.')}<p class="small muted center">Öğrencin Başarı Modu: ON uygulamasında <b>Öğretmenine gönder</b> bölümünden bir kod üretir. Kodu <b>+ Ekle</b> ile buraya yapıştır.</p></div>`}`;
+      <div class="kv"><span>Bugün <b>${m.st.total ? m.st.done + '/' + m.st.total : '–'}</b></span><span>Ödev <b>${hw.length ? hw.filter((h) => h.done).length + '/' + hw.length : '–'}</b></span><span>Son net <b>${m.last == null ? '–' : fmtNum(m.last)}</b></span><span>Seri <b>${m.sk ? '🔥' + m.sk : '–'}</b></span></div></a>`;
+  }).join('') : `<div class="card">${emptyBox('🎓', 'Henüz öğrenci yok.')}<p class="small muted center">Öğrencin Google ile giriş yapıp <b>Öğretmenim</b> bölümüne davet kodunu yazınca burada görünür.</p></div>`}`;
 }
 function vStudent(id) {
-  const s = S.students.find((x) => x.id === id);
+  const s = C.students.find((x) => x.id === id);
   if (!s) return vNotFound('#/ogrenciler');
   const d = s.data, m = studentSummary(s), t = today();
   const todays = d.tasks.filter((x) => x.date === t);
   const exs = sortedExams(d.exams).slice(0, 5);
-  const upd = new Date(s.updated);
+  const hw = C.hw[s.id] || [];
   return `<p style="margin:0 0 4px"><a href="#/ogrenciler">‹ Öğrenciler</a></p>
   <div class="row between wrap"><h1 style="margin:0">${esc(s.name)}</h1>${staleChip(m.age)}</div>
-  <p class="small muted" style="margin:2px 0 12px">Kod tarihi: ${upd.getDate()} ${MONTHS[upd.getMonth()]} ${pad(upd.getHours())}:${pad(upd.getMinutes())}</p>
-  <div class="stats"><div class="stat"><b>${m.sk ? '🔥' + m.sk : '–'}</b><span>Seri</span></div><div class="stat"><b>${m.last == null ? '–' : fmtNum(m.last)}</b><span>Son net</span></div><div class="stat"><b>${m.ga == null ? '–' : '%' + m.ga}</b><span>Hedef ort.</span></div></div>
+  <div class="stats" style="margin-top:12px"><div class="stat"><b>${m.sk ? '🔥' + m.sk : '–'}</b><span>Seri</span></div><div class="stat"><b>${m.last == null ? '–' : fmtNum(m.last)}</b><span>Son net</span></div><div class="stat"><b>${m.ga == null ? '–' : '%' + m.ga}</b><span>Hedef ort.</span></div></div>
+  <div class="row between"><h2>Ödevler</h2><button class="btn sm primary" data-act="hw-add" data-sid="${esc(s.id)}">+ Ödev ver</button></div>
+  ${hw.length ? hwSorted(hw).map((h) => hwCard(h, s.id)).join('') : '<p class="muted">Henüz ödev vermedin.</p>'}
   ${chartsHTML(d)}
-  <h2>Bugünün planı (koda göre)</h2>
-  ${todays.length ? todays.map((x) => `<div class="card task${x.done ? ' done' : ''}"><span style="font-size:20px">${x.done ? '✅' : '⬜'}</span><div class="grow"><div class="t">${esc(x.title)}</div><div class="small muted">${x.subject ? esc(x.subject) + ' · ' : ''}${x.minutes} dk</div></div></div>`).join('') : '<p class="muted">Kodda bugüne ait görev yok.</p>'}
+  <h2>Bugünün planı</h2>
+  ${todays.length ? todays.map((x) => `<div class="card task${x.done ? ' done' : ''}"><span style="font-size:20px">${x.done ? '✅' : '⬜'}</span><div class="grow"><div class="t">${esc(x.title)}</div><div class="small muted">${x.subject ? esc(x.subject) + ' · ' : ''}${x.minutes} dk</div></div></div>`).join('') : '<p class="muted">Bugün için görev yok.</p>'}
   <h2>Hedefler</h2>${d.goals.length ? d.goals.map((g) => goalCard(g, true)).join('') : '<p class="muted">Hedef yok.</p>'}
   <h2>Son denemeler</h2>${exs.length ? exs.map((e) => examCard(e, true)).join('') : '<p class="muted">Deneme yok.</p>'}
-  <h2>Notlarım</h2><div class="card"><textarea data-chg="student-note" data-id="${esc(s.id)}" maxlength="2000" placeholder="Sadece sen görürsün. Örn. geometri tekrarı gerekli.">${esc(s.note || '')}</textarea></div>
-  <div class="note">Güncel veri için öğrenciden yeni kod iste ve <b>+ Ekle</b> ile yapıştır. Aynı öğrenci güncellenir, notların silinmez.</div>
+  <h2>Notlarım</h2><div class="card"><textarea data-chg="student-note" data-id="${esc(s.id)}" maxlength="2000" placeholder="Sadece sen görürsün.">${esc(C.notes[s.id] || '')}</textarea></div>
   <p class="center" style="margin-top:14px"><button class="btn danger sm" data-act="student-del" data-id="${esc(s.id)}">Öğrenciyi kaldır</button></p>`;
 }
 
@@ -473,12 +437,10 @@ function vSettings() {
   const isT = S.role === 'teacher';
   return `<h1>Ayarlar ⚙️</h1>
   <div class="card"><label class="f" style="margin:0">Adın<input type="text" maxlength="40" value="${esc(S.profile.name)}" data-chg="set-name"></label>
-  <hr><div class="row between"><div><b>${isT ? '🎓 Öğretmen' : '🎒 Öğrenci'}</b><div class="small muted">Rolünü istediğin zaman değiştirebilirsin</div></div><button class="btn sm" data-act="switch-role">${isT ? 'Öğrenciye geç' : 'Öğretmene geç'}</button></div></div>
-  <div class="card"><h3>Yedek</h3><p class="small muted">Veriler bu cihazda saklanır. Telefonu değiştirecek ya da tarayıcı verilerini silecekseysen önce yedek al.</p>
-  <div class="row wrap gap"><button class="btn sm" data-act="export">Yedeği indir</button><label class="btn sm" style="cursor:pointer">Yedeği yükle<input type="file" accept="application/json,.json" data-chg="import-file" hidden></label></div></div>
+  <hr><div class="row between"><div><b>${isT ? '🎓 Öğretmen' : '🎒 Öğrenci'}</b><div class="small muted">${esc(C.user ? C.user.email : '')}</div></div><button class="btn sm" data-act="sign-out">Çıkış yap</button></div></div>
+  ${isT ? '' : '<div class="card"><h3>Yedek</h3><div class="row wrap gap" style="margin-top:8px"><button class="btn sm" data-act="export">Yedeği indir</button><label class="btn sm" style="cursor:pointer">Yedeği yükle<input type="file" accept="application/json,.json" data-chg="import-file" hidden></label></div></div>'}
   <div class="card"><h3>Telefona yükle</h3>${deferredInstall ? '<button class="btn primary sm" data-act="install" style="margin-top:6px">Uygulamayı yükle</button>' : '<p class="small muted" style="margin:6px 0 0"><b>Android (Chrome):</b> ⋮ menüsü → Ana ekrana ekle / Uygulamayı yükle.<br><b>iPhone (Safari):</b> Paylaş düğmesi → Ana Ekrana Ekle.</p>'}</div>
-  <div class="card"><h3>Verileri sil</h3><p class="small muted">Bu cihazdaki tüm görev, hedef, deneme ve öğrenci verilerini siler. Geri alınamaz.</p><button class="btn danger sm" data-act="reset">Her şeyi sil</button></div>
-  <p class="small muted center">Başarı Modu: ON · Veriler yalnızca bu cihazda</p>`;
+  ${isT ? '' : '<div class="card"><h3>Verileri sil</h3><p class="small muted">Buluttaki ve bu cihazdaki tüm verilerini siler. Geri alınamaz.</p><button class="btn danger sm" data-act="reset">Her şeyi sil</button></div>'}`;
 }
 
 /* ---------- Formlar ---------- */
@@ -563,57 +525,35 @@ function targetSheet() {
     `<label class="f">Ulaşmak istediğin toplam net<input type="number" name="t" inputmode="decimal" min="0" max="200" step="0.25" value="${S.targetNet == null ? '' : S.targetNet}" placeholder="Örn. 90"></label><p class="small muted">Boş bırakırsan hedef çizgisi kaldırılır.</p>`,
     (f) => { const v = f.elements.t.value; S.targetNet = v === '' ? null : num(v, 0, 200); save(); render(); });
 }
-function studentAddSheet() {
-  openSheet('Öğrenci ekle',
-    `<p class="small muted" style="margin-top:0">Öğrencinin gönderdiği kodu (BM1... ile başlar) ya da bağlantıyı yapıştır.</p><textarea name="code" class="code" placeholder="BM1.xxxx..."></textarea>`,
+function homeworkSheet(sid) {
+  openSheet('Ödev ver',
+    `<label class="f">Ödev<input type="text" name="title" maxlength="80" placeholder="Örn. Türev testi 1-2"></label>
+    <div class="grid2"><label class="f">Ders<input type="text" name="subject" list="subjects" maxlength="30" value="Matematik"></label>
+    <label class="f">Son tarih<input type="date" name="due" value="${addDays(today(), 7)}"></label></div>
+    <label class="f">Not (isteğe bağlı)<textarea name="note" maxlength="500"></textarea></label>${subjectList}`,
     (f) => {
-      let code = f.elements.code.value.trim();
-      const i = code.indexOf('#/ekle/');
-      if (i >= 0) code = code.slice(i + 7);
-      if (!code) { toast('Önce kodu yapıştır.'); return false; }
-      importCode(code).then((ok) => { if (ok) { closeSheet(); render(); } });
-      return false;
-    }, { ok: 'Ekle' });
-}
-async function shareMake() {
-  if (!S.profile.name.trim()) { toast('Önce Ayarlar\'dan adını yaz.'); location.hash = '#/ayarlar'; return; }
-  const since = addDays(today(), -30);
-  const payload = { k: 'bm1', id: S.profile.id, name: S.profile.name, t: Date.now(), data: { tasks: S.tasks.filter((t) => t.date >= since), goals: S.goals, exams: S.exams, targetNet: S.targetNet } };
-  const code = await encodeShare(payload);
-  const link = /^https?:/.test(location.protocol) ? location.origin + location.pathname + '#/ekle/' + code : '';
-  openSheet('Paylaşım kodun',
-    `<p class="small muted" style="margin-top:0">Bu kodu öğretmenine gönder. Öğretmen panelinde <b>+ Ekle</b> ile yapıştıracak.</p><textarea class="code" readonly onclick="this.select()">${esc(code)}</textarea>
-    <div class="row wrap gap" style="margin-top:8px">${link ? '<button type="button" class="btn sm" data-sheet="link">Bağlantıyı kopyala</button>' : ''}${navigator.share ? '<button type="button" class="btn sm" data-sheet="share">Paylaş…</button>' : ''}</div>`,
-    async () => { toast(await copyText(code) ? 'Kod kopyalandı' : 'Kopyalanamadı, kodu elle seç.'); },
-    {
-      ok: 'Kodu kopyala',
-      onClick: async (a) => {
-        if (a === 'link') toast(await copyText(link) ? 'Bağlantı kopyalandı' : 'Kopyalanamadı');
-        if (a === 'share') { try { await navigator.share({ title: 'Başarı Modu: ON', text: 'İlerleme kodum:\n' + code }); } catch (e) { /* vazgeçti */ } }
-      }
-    });
+      const v = (n) => f.elements[n].value.trim();
+      if (!v('title')) { toast('Ödevi yaz.'); return false; }
+      giveHomework(sid, { title: v('title'), subject: v('subject'), due: isDate(v('due')) ? v('due') : '', note: v('note') });
+      toast('Ödev gönderildi');
+    }, { ok: 'Gönder' });
 }
 
 /* ---------- Olaylar ---------- */
 const ACT = {
+  'sign-in'() { signIn(); },
+  'sign-out'() { signOutNow(); },
+  reload() { location.reload(); },
   'pick-role'(el) {
     const name = ($('#wname').value || '').trim();
     if (!name) { toast('Önce adını yaz.'); $('#wname').focus(); return; }
-    S.profile.name = name.slice(0, 40); S.role = el.dataset.role; save();
-    location.hash = S.role === 'teacher' ? '#/ogrenciler' : '#/ana';
-    render();
+    chooseRole(el.dataset.role, name.slice(0, 40));
   },
-  'ekle-go'() {
-    const code = route().arg;
-    if (!S.role || S.role !== 'teacher') S.role = 'teacher';
-    if (!S.profile.name) S.profile.name = 'Öğretmen';
-    save();
-    importCode(code).then(() => { location.replace('#/ogrenciler'); render(); });
-  },
-  'switch-role'() {
-    S.role = S.role === 'teacher' ? 'student' : 'teacher'; save();
-    location.hash = S.role === 'teacher' ? '#/ogrenciler' : '#/ana'; render();
-  },
+  join() { joinTeacher($('#icode').value); },
+  leave() { if (confirm('Öğretmenin artık verilerini göremeyecek. Emin misin?')) leaveTeacher(); },
+  async 'copy-invite'() { toast(await copyText(C.invite) ? 'Kod kopyalandı' : 'Kopyalanamadı'); },
+  'hw-add'(el) { homeworkSheet(el.dataset.sid); },
+  'hw-del'(el) { if (confirm('Ödev silinsin mi?')) deleteHomework(el.dataset.sid, el.dataset.id); },
   'day-prev'() { planDate = addDays(planDate, -1); render(); },
   'day-next'() { planDate = addDays(planDate, 1); render(); },
   'day-today'() { planDate = today(); render(); },
@@ -629,11 +569,9 @@ const ACT = {
   'exam-add'() { examSheet(); },
   'exam-edit'(el) { const e = S.exams.find((x) => x.id === el.dataset.id); if (e) examSheet(e); },
   'target-edit'() { targetSheet(); },
-  'share-make'() { shareMake(); },
-  'student-add'() { studentAddSheet(); },
   'student-del'(el) {
-    const s = S.students.find((x) => x.id === el.dataset.id);
-    if (s && confirm(`${s.name} listeden kaldırılsın mı? Notların da silinir.`)) { S.students = S.students.filter((x) => x !== s); save(); location.hash = '#/ogrenciler'; render(); }
+    const s = C.students.find((x) => x.id === el.dataset.id);
+    if (s && confirm(`${s.name} listeden kaldırılsın mı?`)) { removeStudent(s.id); location.hash = '#/ogrenciler'; }
   },
   export() {
     const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
@@ -644,17 +582,16 @@ const ACT = {
   },
   install() { if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; } },
   reset() {
-    if (confirm('Bu cihazdaki TÜM veriler silinecek. Emin misin?') && confirm('Son kez soruyorum: gerçekten silinsin mi?')) {
-      S = defaultState(); save(); location.hash = ''; render();
-    }
+    if (confirm('TÜM verilerin silinecek. Emin misin?') && confirm('Son kez soruyorum: gerçekten silinsin mi?')) deleteCloudData();
   }
 };
 const CHG = {
   'task-toggle'(el) { const t = S.tasks.find((x) => x.id === el.dataset.id); if (t) { t.done = el.checked; save(); render(); } },
   'goal-toggle'(el) { const g = S.goals.find((x) => x.id === el.dataset.id); if (g) { g.done = el.checked; if (g.done) g.progress = 100; save(); render(); } },
   'goal-prog'(el) { const g = S.goals.find((x) => x.id === el.dataset.id); if (g) { g.progress = num(el.value, 0, 100); if (g.progress === 100) g.done = true; save(); render(); } },
-  'set-name'(el) { S.profile.name = el.value.trim().slice(0, 40); save(); toast('Kaydedildi'); },
-  'student-note'(el) { const s = S.students.find((x) => x.id === el.dataset.id); if (s) { s.note = el.value.slice(0, 2000); save(); toast('Not kaydedildi'); } },
+  'set-name'(el) { const n = el.value.trim().slice(0, 40); if (n) { rename(n); toast('Kaydedildi'); } },
+  'student-note'(el) { saveNote(el.dataset.id, el.value.slice(0, 2000)); },
+  'hw-toggle'(el) { setHomeworkDone(el.dataset.id, el.checked); },
   'import-file'(el) {
     const file = el.files && el.files[0];
     if (!file) return;
@@ -663,12 +600,7 @@ const CHG = {
       if (!p || p.v !== 1) throw new Error('format');
       if (!confirm('Yedek yüklenirse bu cihazdaki mevcut veriler değiştirilir. Devam edilsin mi?')) return;
       const d = cleanData(p);
-      const ns = defaultState();
-      Object.assign(ns, d);
-      ns.role = p.role === 'teacher' ? 'teacher' : 'student';
-      ns.profile = { name: str(p.profile && p.profile.name, 40), id: /^[\w-]{4,40}$/.test(String(p.profile && p.profile.id)) ? p.profile.id : uid() };
-      ns.students = (Array.isArray(p.students) ? p.students : []).slice(0, 200).filter((s) => s && /^[\w-]{4,40}$/.test(String(s.id))).map((s) => ({ id: s.id, name: str(s.name, 40), updated: num(s.updated, 0, 4e12, Date.now()), data: cleanData(s.data), note: str(s.note, 2000), addedAt: num(s.addedAt, 0, 4e12, Date.now()) }));
-      S = ns; save(); render(); toast('Yedek yüklendi');
+      Object.assign(S, d); save(); render(); toast('Yedek yüklendi');
     }).catch(() => toast('Bu dosya geçerli bir yedek değil.'));
   }
 };
@@ -695,21 +627,17 @@ function route() {
   try { arg = decodeURIComponent(arg); } catch (e) { /* olduğu gibi bırak */ }
   return { name: name || '', arg };
 }
-const TABS_S = [['ana', 'Ana', 'home'], ['plan', 'Plan', 'plan'], ['hedef', 'Hedefler', 'target'], ['deneme', 'Denemeler', 'exam'], ['ilerleme', 'İlerleme', 'chart']];
+const TABS_S = [['ana', 'Ana', 'home'], ['odev', 'Ödev', 'book'], ['plan', 'Plan', 'plan'], ['hedef', 'Hedefler', 'target'], ['deneme', 'Denemeler', 'exam'], ['ilerleme', 'İlerleme', 'chart']];
 const TABS_T = [['ogrenciler', 'Öğrenciler', 'users'], ['ayarlar', 'Ayarlar', 'gear']];
-const VIEWS_S = { ana: vHome, plan: vPlan, hedef: vGoals, deneme: vExams, ilerleme: vProgress, paylas: vShare, ayarlar: vSettings };
+const VIEWS_S = { ana: vHome, plan: vPlan, hedef: vGoals, deneme: vExams, ilerleme: vProgress, odev: vHomework, ogretmen: vTeacherLink, ayarlar: vSettings };
 
 function render() {
   const r = route();
   const view = $('#view');
-  document.body.classList.toggle('welcome', !S.role);
+  const open = (C.phase === 'ready' || C.phase === 'offline') && !!S.role;
+  document.body.classList.toggle('welcome', !open);
   try {
-    if (r.name === 'ekle' && r.arg) {
-      document.body.classList.add('welcome');
-      view.innerHTML = vEkle();
-      return;
-    }
-    if (!S.role) { view.innerHTML = vWelcome(); return; }
+    if (!open) { view.innerHTML = vWelcome(); return; }
     const isT = S.role === 'teacher';
     let name = r.name;
     if (isT ? !['ogrenciler', 'ogrenci', 'ayarlar'].includes(name) : !VIEWS_S[name]) name = isT ? 'ogrenciler' : 'ana';
@@ -725,7 +653,6 @@ function render() {
   }
 }
 
-render();
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js').catch(() => { /* çevrimdışı mod olmadan da çalışır */ });
 }

@@ -12,17 +12,17 @@ Adres: https://basarimoduuu.github.io
 - Deneme sonuçları ve otomatik net hesabı (TYT/AYT/diğer: doğru − yanlış ÷ 4, LGS: doğru − yanlış ÷ 3), net grafiği, hedef net çizgisi
 - Haftalık çalışma grafiği, seri (streak) ve rozetler
 - Günlük motivasyon sözü
-- Öğretmene gönderilecek paylaşım kodu
+- Google ile giriş, davet koduyla öğretmene bağlanma, ödevler
+
 
 **Öğretmen**
+- Davet kodu, ödev verme, anlık takip
 - Öğrenci listesi: bugünkü plan, son net, hedef ortalaması, seri
 - Öğrenci detayı: grafikler, plan, hedefler, denemeler ve özel notlar
 
 ## Veriler nerede?
 
-Sunucu yok. Veriler her kullanıcının kendi telefonunda (tarayıcı `localStorage`) saklanır.
-Öğrenci, ilerlemesini **paylaşım kodu** ile öğretmene gönderir; öğretmen kodu panele yapıştırır.
-Öğrenci yeni kod gönderdikçe öğretmendeki kayıt güncellenir.
+Firebase (Authentication + Firestore). Güvenlik kuralları `firestore.rules` dosyasındadır ve Firebase konsolunda yayınlanmalıdır.
 
 ## Telefona yükleme
 
@@ -37,4 +37,4 @@ Saf HTML, CSS ve JavaScript. Derleme gerekmez. Yerelde denemek için:
 python3 -m http.server 8000
 ```
 
-Dosyalar: `index.html`, `style.css`, `app.js`, `sw.js` (çevrimdışı çalışma), `manifest.webmanifest`, ikonlar.
+Dosyalar: `index.html`, `style.css`, `app.js`, `cloud.js`, `sw.js` (çevrimdışı çalışma), `manifest.webmanifest`, ikonlar.
