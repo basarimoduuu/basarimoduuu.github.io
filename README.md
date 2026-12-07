@@ -13,10 +13,12 @@ Adres: https://basarimoduuu.github.io
 - Haftalık çalışma grafiği, seri (streak) ve rozetler
 - Günlük motivasyon sözü
 - Google ile giriş, davet koduyla öğretmene bağlanma, ödevler
+- Devamım: öğretmenin aldığı yoklamaya göre son 30 günlük devam durumu
 
 
 **Öğretmen**
 - Davet kodu, ödev verme, anlık takip
+- Yoklama: tarih seçip her öğrenciyi geldi / geç kaldı / gelmedi işaretleme, devam yüzdesi
 - Öğrenci listesi: bugünkü plan, son net, hedef ortalaması, seri
 - Öğrenci detayı: grafikler, plan, hedefler, denemeler ve özel notlar
 

@@ -1,5 +1,5 @@
 // Başarı Modu: ON - çevrimdışı çalışma için basit service worker
-const CACHE = 'basarimodu-v2';
+const CACHE = 'basarimodu-v3';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'cloud.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

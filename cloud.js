@@ -11,8 +11,8 @@ const FB_CONFIG = {
 };
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
 
-const C = { phase: 'loading', user: null, me: null, homework: [], students: [], notes: {}, hw: {}, invite: '', synced: false };
-let F, A, auth, db, subs = [], hwSubs = {}, pushTimer, changeNo = 0;
+const C = { phase: 'loading', user: null, me: null, homework: [], attendance: [], students: [], notes: {}, hw: {}, att: {}, invite: '', synced: false };
+let F, A, auth, db, subs = [], hwSubs = {}, attSubs = {}, pushTimer, changeNo = 0;
 
 const dref = (...p) => F.doc(db, ...p);
 const cref = (...p) => F.collection(db, ...p);
@@ -45,8 +45,9 @@ async function cloudStart() {
 function stopSubs() {
   subs.forEach((u) => u()); subs = [];
   Object.values(hwSubs).forEach((u) => u()); hwSubs = {};
+  Object.values(attSubs).forEach((u) => u()); attSubs = {};
   clearTimeout(pushTimer);
-  Object.assign(C, { me: null, homework: [], students: [], notes: {}, hw: {}, invite: '', synced: false });
+  Object.assign(C, { me: null, homework: [], attendance: [], students: [], notes: {}, hw: {}, att: {}, invite: '', synced: false });
 }
 
 function adopt(u, role, name) {
@@ -90,6 +91,14 @@ function studentStart() {
     C.homework = q.docs.map((x) => Object.assign(x.data(), { id: x.id }));
     refresh();
   }, fail));
+  subs.push(F.onSnapshot(cref('students', id, 'attendance'), (q) => {
+    C.attendance = cleanAtt(q.docs);
+    refresh();
+  }, fail));
+}
+/* Yoklama kayıtlarını temizle: belge adı tarih, durum 3 değerden biri */
+function cleanAtt(docs) {
+  return docs.map((x) => ({ date: x.id, status: str(x.data().status, 10) })).filter((r) => isDate(r.date) && ATT[r.status]);
 }
 function applyRemote(d) {
   if ($('.overlay')) { setTimeout(() => { if (C.me === d && !S.dirty) applyRemote(d); }, 700); return; }
@@ -149,6 +158,13 @@ async function teacherStart() {
     });
     const ids = C.students.map((s) => s.id);
     Object.keys(hwSubs).filter((k) => !ids.includes(k)).forEach((k) => { hwSubs[k](); delete hwSubs[k]; delete C.hw[k]; });
+    Object.keys(attSubs).filter((k) => !ids.includes(k)).forEach((k) => { attSubs[k](); delete attSubs[k]; delete C.att[k]; });
+    ids.filter((k) => !attSubs[k]).forEach((k) => {
+      attSubs[k] = F.onSnapshot(F.query(cref('students', k, 'attendance'), F.where('teacherId', '==', id)), (a) => {
+        C.att[k] = cleanAtt(a.docs);
+        refresh();
+      }, fail);
+    });
     ids.filter((k) => !hwSubs[k]).forEach((k) => {
       hwSubs[k] = F.onSnapshot(F.query(cref('students', k, 'homework'), F.where('teacherId', '==', id)), (h) => {
         C.hw[k] = h.docs.map((x) => Object.assign(x.data(), { id: x.id }));
@@ -165,6 +181,10 @@ async function teacherStart() {
 }
 const giveHomework = (sid, hw) => F.addDoc(cref('students', sid, 'homework'), Object.assign(hw, { teacherId: C.user.uid, done: false, doneAt: 0, createdAt: Date.now() })).catch(fail);
 const deleteHomework = (sid, hid) => F.deleteDoc(dref('students', sid, 'homework', hid)).catch(fail);
+/* Yoklama: status boşsa kayıt silinir (işaret kaldırılır) */
+const setAttendance = (sid, date, status) => (status
+  ? F.setDoc(dref('students', sid, 'attendance', date), { teacherId: C.user.uid, date, status, updatedAt: Date.now() })
+  : F.deleteDoc(dref('students', sid, 'attendance', date))).catch(fail);
 const saveNote = (sid, note) => F.setDoc(dref('teachers', C.user.uid, 'notes', sid), { note }).then(() => toast('Not kaydedildi'), fail);
 const removeStudent = (sid) => F.updateDoc(dref('students', sid), { teacherId: '', teacherName: '', inviteCode: '' }).catch(fail);
 
@@ -201,6 +221,8 @@ async function deleteCloudData() {
     stopSubs();
     const h = await F.getDocs(cref('students', id, 'homework'));
     await Promise.all(h.docs.map((x) => F.deleteDoc(x.ref)));
+    const at = await F.getDocs(cref('students', id, 'attendance'));
+    await Promise.all(at.docs.map((x) => F.deleteDoc(x.ref)));
     await F.deleteDoc(dref('students', id));
     await F.deleteDoc(dref('profiles', id));
     S = defaultState(); persist(); location.hash = '';

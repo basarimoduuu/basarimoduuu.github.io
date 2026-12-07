@@ -59,10 +59,13 @@ const QUOTES = [
   'Disiplin, ne istediğinle şu an ne yapman gerektiği arasındaki köprüdür.'
 ];
 
+const ATT = { present: ['✅', 'Geldi'], late: ['⏰', 'Geç kaldı'], absent: ['❌', 'Gelmedi'] };
+
 /* ---------- Durum ---------- */
 const defaultState = () => ({ v: 1, role: null, profile: { name: '', id: uid() }, tasks: [], goals: [], exams: [], targetNet: null, students: [] });
 let S = load();
 let planDate = today();
+let attDate = today();
 let deferredInstall = null;
 let lastRouteName = null;
 
@@ -154,6 +157,20 @@ function goalAvg(goals) {
   const sum = goals.reduce((s, g) => s + (g.done ? 100 : g.progress), 0);
   return Math.round(sum / goals.length);
 }
+/* Devam: geldi + geç kaldı sayılır; son 30 gün */
+function attStats(list, days = 30) {
+  const from = addDays(today(), -(days - 1));
+  const l = (list || []).filter((r) => r.date >= from && r.date <= today());
+  const c = { present: 0, late: 0, absent: 0 };
+  l.forEach((r) => { c[r.status]++; });
+  const total = l.length;
+  return Object.assign(c, { total, pct: total ? Math.round(((c.present + c.late) / total) * 100) : null });
+}
+const attOf = (sid, date) => ((C.att[sid] || []).find((r) => r.date === date) || {}).status || '';
+const attChip = (pct) => pct == null ? '' : `<span class="chip ${pct >= 85 ? 'ok' : pct >= 70 ? 'warn' : 'bad'}">Devam %${pct}</span>`;
+const attHistory = (list, n = 14) => list.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, n)
+  .map((r) => `<span class="chip ${r.status === 'present' ? 'ok' : r.status === 'late' ? 'warn' : 'bad'}">${ATT[r.status][0]} ${shortDate(r.date)}</span>`).join(' ');
+
 function badges(data) {
   const best = bestStreak(data.tasks);
   const doneTasks = data.tasks.filter((t) => t.done).length;
@@ -191,6 +208,7 @@ const PATHS = {
   target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   exam: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  check: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 9h18M8.5 15l2.5 2.5 4.5-5"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
   book: '<path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2zM4 19V5"/>',
   gear: '<path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="17" cy="18" r="2.2"/>'
@@ -308,6 +326,15 @@ function vTeacherLink() {
   return `<h1>Öğretmenim 🎓</h1><div class="card"><label class="f" style="margin-top:0">Öğretmeninin davet kodu<input type="text" id="icode" maxlength="12" autocapitalize="characters" autocomplete="off" placeholder="8 karakter"></label><button class="btn primary block" data-act="join">Bağlan</button></div>`;
 }
 
+function vMyAttendance() {
+  const a = attStats(C.attendance);
+  if (!C.attendance.length) return `<h1>Devamım 🗓️</h1>${emptyBox('🗓️', 'Öğretmenin yoklama aldıkça burada görünür.')}`;
+  return `<h1>Devamım 🗓️</h1>
+  <div class="card row"><div>${ring(a.pct == null ? 0 : a.pct)}</div><div class="grow"><h3>Son 30 gün</h3><p class="muted" style="margin:4px 0 0">${a.total} dersten ${a.present + a.late} tanesine katıldın.</p></div></div>
+  <div class="stats"><div class="stat"><b>${a.present}</b><span>Geldi</span></div><div class="stat"><b>${a.late}</b><span>Geç kaldı</span></div><div class="stat"><b>${a.absent}</b><span>Gelmedi</span></div></div>
+  <h2>Son kayıtlar</h2><div class="card">${attHistory(C.attendance, 30)}</div>`;
+}
+
 /* ---------- Öğrenci görünümleri ---------- */
 function greeting() { const h = new Date().getHours(); return h < 12 ? 'Günaydın' : h < 18 ? 'İyi günler' : 'İyi akşamlar'; }
 function quoteOfDay() { return QUOTES[Math.floor(parseDate(today()).getTime() / 864e5) % QUOTES.length]; }
@@ -338,6 +365,7 @@ function vHome() {
   <div class="card"><div class="row between"><h3>Son deneme</h3><a href="#/deneme" class="small">Tümü</a></div><div style="margin-top:8px">${net}</div></div>
   <div class="card"><div class="row between"><h3>Hedeflerim</h3><a href="#/hedef" class="small">Tümü</a></div>
     ${goals.length ? goals.map((g) => `<div style="margin-top:10px"><div class="row between"><span class="grow"><b>${esc(g.title)}</b></span>${deadlineInfo(g)}</div>${bar(g.progress)}</div>`).join('') : '<p class="muted" style="margin:8px 0 0">Henüz hedef eklemedin.</p>'}</div>
+  ${C.me && C.me.teacherId ? `<a class="card link" href="#/devam"><div class="row between"><h3>🗓️ Devamım</h3>${attChip(attStats(C.attendance).pct) || '<span class="chip">Kayıt yok</span>'}</div></a>` : ''}
   <a class="card link" href="#/ogretmen"><div class="row"><span style="font-size:28px">🎓</span><div class="grow"><b>Öğretmenim</b><div class="small muted">${C.me && C.me.teacherId ? esc(C.me.teacherName) + ' ile bağlısın' : 'Davet koduyla bağlan'}</div></div></div></a>`;
 }
 
@@ -401,6 +429,23 @@ function studentSummary(s) {
 }
 const staleChip = (age) => age >= 7 ? `<span class="chip warn">${age} gündür güncellenmedi</span>` : age >= 1 ? `<span class="chip">${age} gün önce</span>` : '<span class="chip ok">Bugün güncellendi</span>';
 
+function vAttendance() {
+  const list = C.students.slice().sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  const isToday = attDate === today();
+  const cnt = { present: 0, late: 0, absent: 0 };
+  list.forEach((s) => { const st = attOf(s.id, attDate); if (st) cnt[st]++; });
+  const marked = cnt.present + cnt.late + cnt.absent;
+  return `<div class="datenav"><button class="btn sm" data-act="att-prev" aria-label="Önceki gün">‹</button><div class="d">${isToday ? 'Bugün · ' : ''}${longDate(attDate)}</div><button class="btn sm" data-act="att-next" aria-label="Sonraki gün"${isToday ? ' disabled' : ''}>›</button></div>
+  ${isToday ? '' : '<p class="center" style="margin:-4px 0 10px"><button class="btn sm" data-act="att-today">Bugüne dön</button></p>'}
+  ${list.length ? `<div class="card"><div class="row between"><b>${marked}/${list.length} işaretlendi</b><span class="small muted">✅ ${cnt.present} · ⏰ ${cnt.late} · ❌ ${cnt.absent}</span></div>
+    ${marked < list.length ? '<div style="margin-top:10px"><button class="btn sm primary" data-act="att-all">İşaretlenmemişleri "Geldi" yap</button></div>' : ''}</div>
+  ${list.map((s) => {
+    const cur = attOf(s.id, attDate);
+    return `<div class="card"><div class="row between"><a href="#/ogrenci/${encodeURIComponent(s.id)}" style="text-decoration:none;color:inherit"><b>${esc(s.name)}</b></a>${attChip(attStats(C.att[s.id]).pct)}</div>
+      <div class="seg-row">${Object.keys(ATT).map((k) => `<button type="button" class="seg ${k}${cur === k ? ' on' : ''}" data-act="att-set" data-sid="${esc(s.id)}" data-st="${k}" aria-pressed="${cur === k}">${ATT[k][0]} ${ATT[k][1]}</button>`).join('')}</div></div>`;
+  }).join('')}` : `<div class="card">${emptyBox('🎓', 'Yoklama için önce öğrenci ekle.')}<p class="small muted center">Öğrencilerin davet kodunla bağlanınca burada görünür.</p></div>`}`;
+}
+
 function vStudents() {
   const list = C.students.slice().sort((a, b) => a.name.localeCompare(b.name, 'tr'));
   return `<h1>Öğrencilerim 🎓</h1>
@@ -408,8 +453,13 @@ function vStudents() {
   ${list.length ? list.map((s) => {
     const m = studentSummary(s), hw = C.hw[s.id] || [];
     return `<a class="card link" href="#/ogrenci/${encodeURIComponent(s.id)}"><div class="row between"><b style="font-size:17px">${esc(s.name)}</b>${staleChip(m.age)}</div>
-      <div class="kv"><span>Bugün <b>${m.st.total ? m.st.done + '/' + m.st.total : '–'}</b></span><span>Ödev <b>${hw.length ? hw.filter((h) => h.done).length + '/' + hw.length : '–'}</b></span><span>Son net <b>${m.last == null ? '–' : fmtNum(m.last)}</b></span><span>Seri <b>${m.sk ? '🔥' + m.sk : '–'}</b></span></div></a>`;
+      <div class="kv"><span>Bugün <b>${m.st.total ? m.st.done + '/' + m.st.total : '–'}</b></span><span>Ödev <b>${hw.length ? hw.filter((h) => h.done).length + '/' + hw.length : '–'}</b></span><span>Son net <b>${m.last == null ? '–' : fmtNum(m.last)}</b></span><span>Seri <b>${m.sk ? '🔥' + m.sk : '–'}</b></span><span>Devam <b>${attStats(C.att[s.id]).pct == null ? '–' : '%' + attStats(C.att[s.id]).pct}</b></span></div></a>`;
   }).join('') : `<div class="card">${emptyBox('🎓', 'Henüz öğrenci yok.')}<p class="small muted center">Öğrencin Google ile giriş yapıp <b>Öğretmenim</b> bölümüne davet kodunu yazınca burada görünür.</p></div>`}`;
+}
+function vAttSection(sid) {
+  const list = C.att[sid] || [], a = attStats(list);
+  return `<div class="row between"><h2>Yoklama</h2><a class="btn sm" href="#/yoklama">Yoklama al</a></div>
+  ${list.length ? `<div class="card"><div class="kv"><span>Geldi <b>${a.present}</b></span><span>Geç <b>${a.late}</b></span><span>Gelmedi <b>${a.absent}</b></span><span>Devam <b>${a.pct == null ? '–' : '%' + a.pct}</b></span></div><div class="small muted" style="margin:8px 0 6px">Son 30 gün · son kayıtlar</div>${attHistory(list)}</div>` : '<p class="muted">Henüz yoklama kaydı yok.</p>'}`;
 }
 function vStudent(id) {
   const s = C.students.find((x) => x.id === id);
@@ -423,6 +473,7 @@ function vStudent(id) {
   <div class="stats" style="margin-top:12px"><div class="stat"><b>${m.sk ? '🔥' + m.sk : '–'}</b><span>Seri</span></div><div class="stat"><b>${m.last == null ? '–' : fmtNum(m.last)}</b><span>Son net</span></div><div class="stat"><b>${m.ga == null ? '–' : '%' + m.ga}</b><span>Hedef ort.</span></div></div>
   <div class="row between"><h2>Ödevler</h2><button class="btn sm primary" data-act="hw-add" data-sid="${esc(s.id)}">+ Ödev ver</button></div>
   ${hw.length ? hwSorted(hw).map((h) => hwCard(h, s.id)).join('') : '<p class="muted">Henüz ödev vermedin.</p>'}
+  ${vAttSection(s.id)}
   ${chartsHTML(d)}
   <h2>Bugünün planı</h2>
   ${todays.length ? todays.map((x) => `<div class="card task${x.done ? ' done' : ''}"><span style="font-size:20px">${x.done ? '✅' : '⬜'}</span><div class="grow"><div class="t">${esc(x.title)}</div><div class="small muted">${x.subject ? esc(x.subject) + ' · ' : ''}${x.minutes} dk</div></div></div>`).join('') : '<p class="muted">Bugün için görev yok.</p>'}
@@ -557,6 +608,15 @@ const ACT = {
   'day-prev'() { planDate = addDays(planDate, -1); render(); },
   'day-next'() { planDate = addDays(planDate, 1); render(); },
   'day-today'() { planDate = today(); render(); },
+  'att-prev'() { attDate = addDays(attDate, -1); render(); },
+  'att-next'() { if (attDate < today()) { attDate = addDays(attDate, 1); render(); } },
+  'att-today'() { attDate = today(); render(); },
+  'att-set'(el) {
+    const sid = el.dataset.sid, st = el.dataset.st;
+    if (!ATT[st]) return;
+    setAttendance(sid, attDate, attOf(sid, attDate) === st ? '' : st);
+  },
+  'att-all'() { C.students.filter((s) => !attOf(s.id, attDate)).forEach((s) => setAttendance(s.id, attDate, 'present')); toast('Kalanlar "Geldi" işaretlendi'); },
   carry() {
     const y = addDays(today(), -1);
     S.tasks.filter((t) => t.date === y && !t.done).forEach((t) => { t.date = today(); });
@@ -628,8 +688,8 @@ function route() {
   return { name: name || '', arg };
 }
 const TABS_S = [['ana', 'Ana', 'home'], ['odev', 'Ödev', 'book'], ['plan', 'Plan', 'plan'], ['hedef', 'Hedefler', 'target'], ['deneme', 'Denemeler', 'exam'], ['ilerleme', 'İlerleme', 'chart']];
-const TABS_T = [['ogrenciler', 'Öğrenciler', 'users'], ['ayarlar', 'Ayarlar', 'gear']];
-const VIEWS_S = { ana: vHome, plan: vPlan, hedef: vGoals, deneme: vExams, ilerleme: vProgress, odev: vHomework, ogretmen: vTeacherLink, ayarlar: vSettings };
+const TABS_T = [['ogrenciler', 'Öğrenciler', 'users'], ['yoklama', 'Yoklama', 'check'], ['ayarlar', 'Ayarlar', 'gear']];
+const VIEWS_S = { ana: vHome, plan: vPlan, hedef: vGoals, deneme: vExams, ilerleme: vProgress, odev: vHomework, devam: vMyAttendance, ogretmen: vTeacherLink, ayarlar: vSettings };
 
 function render() {
   const r = route();
@@ -640,11 +700,11 @@ function render() {
     if (!open) { view.innerHTML = vWelcome(); return; }
     const isT = S.role === 'teacher';
     let name = r.name;
-    if (isT ? !['ogrenciler', 'ogrenci', 'ayarlar'].includes(name) : !VIEWS_S[name]) name = isT ? 'ogrenciler' : 'ana';
+    if (isT ? !['ogrenciler', 'ogrenci', 'yoklama', 'ayarlar'].includes(name) : !VIEWS_S[name]) name = isT ? 'ogrenciler' : 'ana';
     $('#top').innerHTML = `<a class="brand" href="#/">${LOGO.replace('id="lg"', 'id="lg2"').replace('url(#lg)', 'url(#lg2)')}<span>Başarı Modu</span><span class="on">ON</span></a><a class="iconbtn" href="#/ayarlar" aria-label="Ayarlar">${ic('gear')}</a>`;
     const active = name === 'ogrenci' ? 'ogrenciler' : name;
     $('#tabs').innerHTML = (isT ? TABS_T : TABS_S).map(([k, label, i]) => `<a href="#/${k}"${k === active ? ' class="on" aria-current="page"' : ''}>${ic(i)}<span>${label}</span></a>`).join('');
-    view.innerHTML = isT ? (name === 'ogrenci' ? vStudent(r.arg) : name === 'ayarlar' ? vSettings() : vStudents()) : VIEWS_S[name]();
+    view.innerHTML = isT ? (name === 'ogrenci' ? vStudent(r.arg) : name === 'yoklama' ? vAttendance() : name === 'ayarlar' ? vSettings() : vStudents()) : VIEWS_S[name]();
     if (lastRouteName !== name) window.scrollTo(0, 0);
     lastRouteName = name;
   } catch (err) {

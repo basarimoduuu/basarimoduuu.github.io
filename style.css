@@ -216,3 +216,13 @@ svg.ring { width: 110px; height: 110px; flex: none; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .kv { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 6px; }
 .kv b { color: var(--text); }
+
+/* Yoklama */
+.seg-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+.seg { padding: 10px 4px; font: inherit; font-size: 13px; font-weight: 700; color: var(--muted); background: var(--bg); border: 1.5px solid var(--line); border-radius: 10px; cursor: pointer; }
+.seg:active { transform: scale(.97); }
+.seg.on.present { background: rgba(16, 185, 129, .16); border-color: var(--ok); color: #059669; }
+.seg.on.late { background: rgba(245, 158, 11, .18); border-color: var(--warn); color: #b45309; }
+.seg.on.absent { background: rgba(239, 68, 68, .14); border-color: var(--bad); color: #dc2626; }
+.btn:disabled { opacity: .35; cursor: default; }
+@media (prefers-color-scheme: dark) { .seg.on.present { color: #34d399; } .seg.on.late { color: #fbbf24; } .seg.on.absent { color: #f87171; } }
